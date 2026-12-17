@@ -1,0 +1,16 @@
+# Miss Rozy backend — direct dependencies (versions match the working .venv)
+# Install: python -m pip install -r requirements.txt
+# Run:     uvicorn app.main:app --reload --port 8000
+
+fastapi==0.165.1
+uvicorn[standard]==0.55.0
+python-multipart==0.0.34
+pydantic==2.14.4
+python-dotenv==1.2.4
+
+groq==1.7.0
+edge-tts==7.4.2
+
+langchain-core==1.8.5
+langchain-groq==1.2.1
+langgraph==1.2.24

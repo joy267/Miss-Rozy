@@ -1,0 +1,402 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Miss Rozy | Your English Speaking Teacher</title>
+
+    <meta name="theme-color" content="#fff5f8">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="/did-video.css">
+
+</head>
+
+<body>
+
+    <div class="background-decoration decoration-one"></div>
+    <div class="background-decoration decoration-two"></div>
+
+    <header class="topbar">
+        <a href="/ui/" class="brand">
+            <div class="brand-icon">✿</div>
+
+            <div class="brand-copy">
+                <span class="brand-name">Miss Rozy</span>
+                <span class="brand-subtitle">English Speaking Companion</span>
+            </div>
+        </a>
+
+        <div class="header-right">
+            <div class="private-badge">
+                <span class="online-dot"></span>
+                YOUR PERSONAL LEARNING SPACE
+            </div>
+
+            <div class="profile-avatar">M</div>
+        </div>
+    </header>
+
+
+    <main class="page-container">
+
+        <!-- WELCOME SECTION -->
+
+        <section class="welcome-section">
+
+            <div class="welcome-content">
+
+                <div class="eyebrow">
+                    <span>✧</span>
+                    WELCOME TO YOUR ENGLISH CLASSROOM
+                </div>
+
+                <h1>
+                    Speak with confidence.
+                    <br>
+                    <span>Grow with every conversation.</span>
+                </h1>
+
+                <p class="welcome-description">
+                    A little practice every day can make a big difference.
+                    Learn naturally, improve your English and become
+                    more confident with Miss Rozy.
+                </p>
+
+                <div class="welcome-features">
+                    <span><span class="feature-check">✓</span> Personalised lessons</span>
+                    <span><span class="feature-check">✓</span> Friendly corrections</span>
+                    <span><span class="feature-check">✓</span> Real conversations</span>
+                </div>
+
+            </div>
+
+            <div class="welcome-art">
+                <div class="art-circle">
+                    <span class="art-flower">✿</span>
+                    <span class="art-star star-one">✧</span>
+                    <span class="art-star star-two">✦</span>
+                    <span class="art-star star-three">✧</span>
+                </div>
+            </div>
+
+        </section>
+
+
+        <!-- MAIN WORKSPACE -->
+
+        <section class="workspace-grid">
+
+
+            <!-- LEARNING PREFERENCES -->
+
+            <section class="panel preferences-panel">
+
+                <div class="panel-heading">
+
+                    <div class="heading-icon pink-icon">♡</div>
+
+                    <div>
+                        <span class="section-number">YOUR LEARNING PROFILE</span>
+                        <h2>Let's personalise your lesson</h2>
+                        <p>Tell Miss Rozy how you would like to learn.</p>
+                    </div>
+
+                </div>
+
+
+                <div class="form-grid">
+
+                    <div class="field">
+                        <label for="englishLevel">Your English level</label>
+
+                        <select id="englishLevel">
+                            <option value="A1">A1 · Beginner</option>
+                            <option value="A2">A2 · Elementary</option>
+                            <option value="B1" selected>B1 · Intermediate</option>
+                            <option value="B2">B2 · Upper Intermediate</option>
+                            <option value="C1">C1 · Advanced</option>
+                        </select>
+
+                    </div>
+
+
+                    <div class="field">
+                        <label for="practiceMode">What would you like to practise?</label>
+
+                        <select id="practiceMode">
+                            <option value="everyday_conversation">Everyday Conversation</option>
+                            <option value="professional_english">Professional English</option>
+                            <option value="interview_practice">Interview Preparation</option>
+                            <option value="grammar_practice">Grammar Practice</option>
+                            <option value="free_conversation">Free Conversation</option>
+                        </select>
+
+                    </div>
+
+
+                    <div class="field full-width">
+                        <label for="topic">Today's conversation topic</label>
+
+                        <input
+                            id="topic"
+                            type="text"
+                            placeholder="e.g. Introducing myself, daily routine, my work..."
+                        >
+
+                    </div>
+
+
+                    <div class="field full-width">
+                        <label for="goals">What are your learning goals?</label>
+
+                        <textarea
+                            id="goals"
+                            rows="3"
+                            placeholder="e.g. Improve fluency, speak confidently, learn new vocabulary..."
+                        ></textarea>
+
+                    </div>
+
+
+                    <div class="field full-width">
+                        <label for="background">Your professional background</label>
+
+                        <textarea
+                            id="background"
+                            rows="3"
+                            placeholder="Tell Miss Rozy about your work, experience, skills or studies..."
+                        ></textarea>
+
+                    </div>
+
+
+                    <div class="field">
+                        <label for="correctionStyle">How should I correct you?</label>
+
+                        <select id="correctionStyle">
+                            <option value="gentle">Gently, when necessary</option>
+                            <option value="all">Correct every mistake</option>
+                            <option value="important">Only important mistakes</option>
+                        </select>
+
+                    </div>
+
+
+                    <div class="field">
+                        <label for="teacherStyle">Your preferred teaching style</label>
+
+                        <select id="teacherStyle">
+                            <option value="friendly">Friendly and supportive</option>
+                            <option value="structured">Structured and organised</option>
+                            <option value="challenging">Challenge me to improve</option>
+                        </select>
+
+                    </div>
+
+                </div>
+
+
+                <div class="settings-footer">
+
+                    <div class="save-note">
+                        <span class="save-icon">♡</span>
+
+                        <span>
+                            Your preferences will be saved
+                            for your next lesson.
+                        </span>
+                    </div>
+
+                    <button id="saveSettings" class="secondary-button">
+                        <span>♡</span>
+                        Save preferences
+                    </button>
+
+                </div>
+
+                <p id="settingsStatus" class="status-message" aria-live="polite"></p>
+
+            </section>
+
+
+
+            <!-- TEACHER / AVATAR PANEL -->
+
+            <section class="panel teacher-panel">
+
+                <div class="teacher-header">
+
+                    <div>
+                        <span class="section-number">YOUR PERSONAL TEACHER</span>
+
+                        <h2>Meet Miss Rozy</h2>
+
+                        <p>Let's make learning English enjoyable.</p>
+                    </div>
+
+                    <div class="teacher-status">
+                        <span class="online-dot"></span>
+                        Ready
+                    </div>
+
+                </div>
+
+
+                <div class="avatar-container">
+
+                    <div class="avatar-top-label">
+                        <span>✧</span>
+                        YOUR ENGLISH TEACHER
+                    </div>
+
+                    <!-- D-ID live video stream is attached to #agent-video by app.js -->
+
+                    <div id="did-agent" class="did-player">
+                        <video
+                            id="agent-video"
+                            autoplay
+                            playsinline
+                            controls
+                            aria-label="Miss Rozy live video avatar">
+                        </video>
+                    </div>
+
+                </div>
+
+
+                <div class="avatar-caption">
+                    <div class="caption-flower">✿</div>
+
+                    <div>
+                        <strong>A friendly face for your learning journey</strong>
+                        <p id="avatarStatus">
+                            Miss Rozy is ready to practise with you.
+                        </p>
+                    </div>
+                </div>
+
+
+                <div class="lesson-buttons">
+
+                    <button id="startLesson" class="start-button">
+                        <span class="button-icon">✧</span>
+                        Start my lesson
+                    </button>
+
+                    <button id="recordButton" class="record-button" disabled>
+                        <span class="button-icon">🎙</span>
+                        Start speaking
+                    </button>
+
+                    <button id="stopButton" class="stop-button" disabled>
+                        Stop recording
+                    </button>
+
+                </div>
+
+                <div class="microphone-note">
+                    <span>✧</span>
+                    Speak naturally. There is no need to be perfect.
+                </div>
+
+                <p id="appStatus" class="status-message" aria-live="polite"></p>
+
+            </section>
+
+        </section>
+
+
+
+        <!-- CONVERSATION SECTION -->
+
+        <section class="panel conversation-panel">
+
+            <div class="conversation-heading">
+
+                <div class="panel-heading">
+
+                    <div class="heading-icon lavender-icon">✧</div>
+
+                    <div>
+                        <span class="section-number">YOUR PRACTICE SESSION</span>
+                        <h2>Our conversation</h2>
+                        <p>Your spoken words and Miss Rozy's feedback.</p>
+                    </div>
+
+                </div>
+
+                <div class="conversation-label">
+                    <span class="conversation-dot"></span>
+                    LIVE LESSON
+                </div>
+
+            </div>
+
+
+            <div class="conversation-content">
+
+                <div class="chat-message learner-message">
+
+                    <div class="chat-avatar learner-avatar">M</div>
+
+                    <div class="chat-bubble">
+                        <div class="chat-name">You <span>· Learner</span></div>
+
+                        <p id="userMessage">
+                            Your spoken words will appear here.
+                        </p>
+                    </div>
+
+                </div>
+
+
+                <div class="chat-message teacher-message">
+
+                    <div class="chat-avatar teacher-chat-avatar">✿</div>
+
+                    <div class="chat-bubble">
+                        <div class="chat-name">Miss Rozy <span>· Your teacher</span></div>
+
+                        <p id="teacherMessage">
+                            Hello! I'm so happy to practise English with you.
+                            Whenever you're ready, let's start a conversation
+                            together.
+                        </p>
+                    </div>
+
+                </div>
+
+            </div>
+
+
+            <div class="conversation-tip">
+                <span>💗</span>
+                Every conversation is a step towards better English.
+            </div>
+
+        </section>
+
+
+
+        <!-- FOOTER -->
+
+        <footer class="footer">
+            <p>Made with <span>♥</span> for your English learning journey.</p>
+            <p>© Miss Rozy</p>
+        </footer>
+
+    </main>
+
+
+    <!-- YOUR EXISTING FRONTEND JAVASCRIPT -->
+
+    <script type="module" src="/app.js"></script>
+
+</body>
+</html>
