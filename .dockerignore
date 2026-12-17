@@ -1,0 +1,12 @@
+# Never send secrets or local environments into the image
+**/.env
+**/.env.*
+.venv
+node_modules
+frontend/dist
+**/__pycache__
+**/*.pyc
+
+.git
+data
+tests

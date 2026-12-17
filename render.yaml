@@ -1,0 +1,26 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# Values marked "sync: false" are secrets: Render asks for them
+# in the dashboard when you create the service. Never commit them here.
+
+services:
+  - type: web
+    name: miss-rozy
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: CHAT_MODEL
+        value: openai/gpt-oss-120b
+      - key: GROQ_STT_MODEL
+        value: whisper-large-v3-turbo
+      - key: GROQ_API_KEY
+        sync: false
+      - key: DID_CLIENT_KEY
+        sync: false
+      - key: DID_AGENT_ID
+        sync: false
+      - key: APP_PASSWORD
+        sync: false

@@ -1,7 +1,10 @@
 
+import base64
+import binascii
 import json
 import os
 import logging
+import secrets
 from pathlib import Path
 from typing import Any, Literal, get_args
 
@@ -14,6 +17,7 @@ from fastapi import (
     HTTPException,
     File,
     Form,
+    Request,
     UploadFile,
     Response,
 )
@@ -43,6 +47,69 @@ app = FastAPI(
 )
 
 MAX_AUDIO_SIZE = 25 * 1024 * 1024
+
+ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
+
+# When set, every page and API call asks for this password
+# (browser login prompt). Leave unset for local development.
+APP_PASSWORD = os.getenv("APP_PASSWORD", "")
+
+if ENVIRONMENT == "production" and not APP_PASSWORD:
+    # Fail closed: a public deployment without a password would let
+    # anyone spend the Groq and D-ID credits.
+    raise RuntimeError(
+        "APP_PASSWORD must be set when ENVIRONMENT=production."
+    )
+
+# Reachable without the password, so the host's health check works.
+PUBLIC_PATHS = {"/api/health"}
+
+
+# ==========================================
+# 1b. PASSWORD PROTECTION (HTTP Basic Auth)
+# ==========================================
+
+def password_is_valid(authorization: str) -> bool:
+    """Accept any username; only the password is checked."""
+
+    scheme, _, encoded = authorization.partition(" ")
+
+    if scheme.lower() != "basic" or not encoded:
+        return False
+
+    try:
+        decoded = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        return False
+
+    _, separator, password = decoded.partition(b":")
+
+    if not separator:
+        return False
+
+    return secrets.compare_digest(
+        password,
+        APP_PASSWORD.encode("utf-8"),
+    )
+
+
+@app.middleware("http")
+async def require_password(request: Request, call_next):
+
+    if (
+        not APP_PASSWORD
+        or request.url.path in PUBLIC_PATHS
+        or password_is_valid(request.headers.get("authorization", ""))
+    ):
+        return await call_next(request)
+
+    return Response(
+        content="Miss Rozy is private. Please enter the password.",
+        status_code=401,
+        headers={
+            "WWW-Authenticate": 'Basic realm="Miss Rozy", charset="UTF-8"',
+        },
+    )
 
 # Must match the <select id="practiceMode"> options in frontend/index.html.
 PracticeMode = Literal[
@@ -159,6 +226,22 @@ def health():
         "status": "healthy",
         "agent": "Miss Rozy",
         "version": "1.2.0",
+    }
+
+
+# ==========================================
+# 4b. FRONTEND CONFIG
+#     D-ID settings are read from the server's environment at runtime,
+#     so the production build contains no keys and is only reachable
+#     after the password prompt.
+# ==========================================
+
+@app.get("/api/config")
+def frontend_config():
+
+    return {
+        "did_client_key": os.getenv("DID_CLIENT_KEY") or None,
+        "did_agent_id": os.getenv("DID_AGENT_ID") or None,
     }
 
 
@@ -455,38 +538,34 @@ async def text_to_speech(request: TTSRequest):
 
 # ==========================================
 # 9. FRONTEND
+#    Serves the Vite production build (npm run build -> frontend/dist).
+#    Must stay last: the "/" mount catches every path not matched above.
+#    In local development, use the Vite dev server on port 5173 instead.
 # ==========================================
 
-FRONTEND_DIR = (
-    Path(__file__).resolve().parent.parent / "frontend"
+FRONTEND_DIST = (
+    Path(__file__).resolve().parent.parent / "frontend" / "dist"
 )
 
-if FRONTEND_DIR.is_dir():
+if (FRONTEND_DIST / "index.html").is_file():
 
     app.mount(
-        "/ui",
+        "/",
         StaticFiles(
-            directory=str(FRONTEND_DIR),
+            directory=str(FRONTEND_DIST),
             html=True,
         ),
         name="frontend",
     )
 
+else:
 
-# ==========================================
-# 10. ROOT
-# ==========================================
+    @app.get("/")
+    def root():
 
-@app.get("/")
-def root():
-
-    return {
-        "message": "Welcome to Miss Rozy AI English Teacher!",
-        "documentation": "/docs",
-        "health": "/api/health",
-        "text_chat": "/api/chat",
-        "voice_chat": "/api/voice",
-        "tts": "/api/tts",
-        "voice_list": "/api/tts/voices",
-        "frontend": "/ui/",
-    }
+        return {
+            "message": "Welcome to Miss Rozy AI English Teacher!",
+            "frontend": "Not built. Run `npm run build`, or use `npm run dev` on port 5173.",
+            "documentation": "/docs",
+            "health": "/api/health",
+        }

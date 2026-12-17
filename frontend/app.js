@@ -11,11 +11,45 @@ import { ChatMode } from "@d-id/client-sdk";
 
 const API_BASE = "";
 
-const DID_AGENT_ID =
+// Local development reads these from frontend/.env.local.
+// In production they come from the server (/api/config) instead,
+// so the deployed bundle contains no keys.
+const DEV_DID_AGENT_ID =
     import.meta.env.VITE_DID_AGENT_ID || "v2_agt_kYJY6aOT";
 
-const DID_CLIENT_KEY =
+const DEV_DID_CLIENT_KEY =
     import.meta.env.VITE_DID_CLIENT_KEY;
+
+async function loadDidConfig() {
+    try {
+        const response = await fetch(`${API_BASE}/api/config`);
+
+        if (response.ok) {
+            const config = await response.json();
+
+            return {
+                agentId: config.did_agent_id || DEV_DID_AGENT_ID,
+                clientKey: config.did_client_key || DEV_DID_CLIENT_KEY
+            };
+        }
+
+        console.warn(
+            "[Miss Rozy] /api/config returned",
+            response.status
+        );
+
+    } catch (error) {
+        console.warn(
+            "[Miss Rozy] Could not load server config:",
+            error
+        );
+    }
+
+    return {
+        agentId: DEV_DID_AGENT_ID,
+        clientKey: DEV_DID_CLIENT_KEY
+    };
+}
 
 let agentManager = null;
 let agentManagerPromise = null;
@@ -306,12 +340,6 @@ async function createDidAgentManager() {
         return agentManagerPromise;
     }
 
-    if (!DID_CLIENT_KEY) {
-        throw new Error(
-            "D-ID client key is missing. Check frontend/.env.local."
-        );
-    }
-
     const video = $("agent-video");
 
     if (!video) {
@@ -320,119 +348,132 @@ async function createDidAgentManager() {
         );
     }
 
-    agentManagerPromise = did.createAgentManager(
-        DID_AGENT_ID,
-        {
-            auth: {
-                type: "key",
-                clientKey: DID_CLIENT_KEY
-            },
+    agentManagerPromise = (async () => {
 
-            // Expressive V4 requires Functional mode.
-            mode: ChatMode.Functional,
+        const { agentId, clientKey } = await loadDidConfig();
 
-            debug: true,
+        if (!clientKey) {
+            throw new Error(
+                "D-ID client key is missing. Set DID_CLIENT_KEY on the server " +
+                "(or VITE_DID_CLIENT_KEY in frontend/.env.local for local dev)."
+            );
+        }
 
-            callbacks: {
-
-                onSrcObjectReady(stream) {
-
-                    console.log(
-                        "[D-ID] Live video stream received."
-                    );
-
-                    video.srcObject = stream;
-
-                    video.autoplay = true;
-                    video.playsInline = true;
-
-                    video.play().catch(error => {
-                        console.warn(
-                            "Video autoplay was blocked:",
-                            error
-                        );
-                    });
-
+        return did.createAgentManager(
+            agentId,
+            {
+                auth: {
+                    type: "key",
+                    clientKey
                 },
 
-                onConnectionStateChange(state, reason) {
+                // Expressive V4 requires Functional mode.
+                mode: ChatMode.Functional,
 
-                    console.log(
-                        "[D-ID] Connection:",
-                        state,
-                        reason || ""
-                    );
+                debug: true,
 
-                    didConnected = state === "connected";
+                callbacks: {
 
-                    if (state === "connecting") {
-                        setAvatarStatus(
-                            "Connecting to Miss Rozy..."
+                    onSrcObjectReady(stream) {
+
+                        console.log(
+                            "[D-ID] Live video stream received."
                         );
-                    }
 
-                    if (state === "connected") {
-                        setAvatarStatus(
-                            "Miss Rozy is connected and ready!"
+                        video.srcObject = stream;
+
+                        video.autoplay = true;
+                        video.playsInline = true;
+
+                        video.play().catch(error => {
+                            console.warn(
+                                "Video autoplay was blocked:",
+                                error
+                            );
+                        });
+
+                    },
+
+                    onConnectionStateChange(state, reason) {
+
+                        console.log(
+                            "[D-ID] Connection:",
+                            state,
+                            reason || ""
                         );
-                    }
 
-                    if (
-                        state === "disconnected" ||
-                        state === "closed"
-                    ) {
-                        didConnected = false;
-                        setAvatarStatus(
-                            "Miss Rozy disconnected."
+                        didConnected = state === "connected";
+
+                        if (state === "connecting") {
+                            setAvatarStatus(
+                                "Connecting to Miss Rozy..."
+                            );
+                        }
+
+                        if (state === "connected") {
+                            setAvatarStatus(
+                                "Miss Rozy is connected and ready!"
+                            );
+                        }
+
+                        if (
+                            state === "disconnected" ||
+                            state === "closed"
+                        ) {
+                            didConnected = false;
+                            setAvatarStatus(
+                                "Miss Rozy disconnected."
+                            );
+                        }
+                    },
+
+                    onVideoStateChange(state) {
+
+                        console.log(
+                            "[D-ID] Video state:",
+                            state
                         );
-                    }
-                },
 
-                onVideoStateChange(state) {
+                        if (state === "START") {
+                            setAvatarStatus(
+                                "Miss Rozy is speaking..."
+                            );
+                        }
 
-                    console.log(
-                        "[D-ID] Video state:",
-                        state
-                    );
+                        if (state === "STOP") {
+                            setAvatarStatus(
+                                "Your turn! Speak when ready."
+                            );
+                        }
+                    },
 
-                    if (state === "START") {
-                        setAvatarStatus(
-                            "Miss Rozy is speaking..."
+                    onError(error, errorData) {
+
+                        console.error(
+                            "[D-ID] Error:",
+                            error,
+                            errorData
                         );
-                    }
 
-                    if (state === "STOP") {
-                        setAvatarStatus(
-                            "Your turn! Speak when ready."
+                        setStatus(
+                            error?.message ||
+                            "D-ID encountered an error."
                         );
+                    },
+
+                    onModeChange(mode) {
+
+                        console.log(
+                            "[D-ID] Active chat mode:",
+                            mode
+                        );
+
                     }
-                },
-
-                onError(error, errorData) {
-
-                    console.error(
-                        "[D-ID] Error:",
-                        error,
-                        errorData
-                    );
-
-                    setStatus(
-                        error?.message ||
-                        "D-ID encountered an error."
-                    );
-                },
-
-                onModeChange(mode) {
-
-                    console.log(
-                        "[D-ID] Active chat mode:",
-                        mode
-                    );
-
                 }
             }
-        }
-    );
+        );
+
+    })();
 
     try {
 
