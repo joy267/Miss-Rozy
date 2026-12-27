@@ -21,6 +21,7 @@ from fastapi import (
     UploadFile,
     Response,
 )
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -61,8 +62,22 @@ if ENVIRONMENT == "production" and not APP_PASSWORD:
         "APP_PASSWORD must be set when ENVIRONMENT=production."
     )
 
-# Reachable without the password, so the host's health check works.
-PUBLIC_PATHS = {"/api/health"}
+# The welcome page, its pictures and scripts are public, so link
+# previews (LinkedIn, WhatsApp...) work. They contain no secrets: the
+# D-ID key comes from /api/config. Everything that costs money (the
+# API) and the API docs stay behind the password.
+PROTECTED_PREFIXES = ("/api/", "/docs", "/redoc", "/openapi.json", "/login")
+
+# Reachable without the password inside the protected prefixes.
+PUBLIC_PATHS = {"/api/health", "/api/session"}
+
+
+def path_needs_password(path: str) -> bool:
+
+    if path in PUBLIC_PATHS:
+        return False
+
+    return path.startswith(PROTECTED_PREFIXES)
 
 
 # ==========================================
@@ -98,7 +113,7 @@ async def require_password(request: Request, call_next):
 
     if (
         not APP_PASSWORD
-        or request.url.path in PUBLIC_PATHS
+        or not path_needs_password(request.url.path)
         or password_is_valid(request.headers.get("authorization", ""))
     ):
         return await call_next(request)
@@ -235,6 +250,32 @@ def health():
 #     so the production build contains no keys and is only reachable
 #     after the password prompt.
 # ==========================================
+
+@app.get("/api/session")
+def session(request: Request):
+    """Public: tells the page whether the browser is already signed in.
+
+    Answers 200 either way (never a 401), so asking does not pop up
+    the browser's password box."""
+
+    return {
+        "password_required": bool(APP_PASSWORD),
+        "signed_in": (
+            not APP_PASSWORD
+            or password_is_valid(request.headers.get("authorization", ""))
+        ),
+    }
+
+
+@app.get("/login")
+def login():
+    """Protected: opening it makes the browser ask for the password.
+
+    The browser then sends the password with every later request,
+    and this sends the visitor back to the welcome page."""
+
+    return RedirectResponse(url="/?signed_in=1", status_code=303)
+
 
 @app.get("/api/config")
 def frontend_config():

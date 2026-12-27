@@ -812,8 +812,63 @@ async function speak(text) {
    START LESSON
 ========================================== */
 
+/* ==========================================
+   SIGN IN
+   The welcome page is public; lessons need the
+   password. Opening /login makes the browser ask
+   for it once, then it is sent with every request.
+========================================== */
+
+// null = not checked yet (treated as signed in, the API still checks).
+let needsSignIn = null;
+
+async function checkSignIn() {
+    try {
+        const response = await fetch(`${API_BASE}/api/session`, {
+            cache: "no-store"
+        });
+
+        if (!response.ok) {
+            return;
+        }
+
+        const session = await response.json();
+        needsSignIn = Boolean(
+            session.password_required && !session.signed_in
+        );
+
+    } catch (error) {
+        console.warn("[Miss Rozy] Could not check sign-in:", error);
+    }
+}
+
+function showSignedInMessage() {
+    const params = new URLSearchParams(window.location.search);
+
+    if (!params.has("signed_in")) {
+        return;
+    }
+
+    // Tidy the address bar so a shared link stays clean.
+    params.delete("signed_in");
+    const query = params.toString();
+    window.history.replaceState(
+        null,
+        "",
+        window.location.pathname + (query ? `?${query}` : "") + window.location.hash
+    );
+
+    setStatus("You're signed in. Click \"Start my lesson\" to begin.");
+}
+
 async function startLesson() {
     const startButton = $("startLesson");
+
+    if (needsSignIn) {
+        setStatus("Please enter the password to start your lesson...");
+        window.location.assign("/login");
+        return;
+    }
 
     // Unlock audio and ask for the microphone while we are still
     // inside the click (browsers require a gesture for both).
@@ -1469,6 +1524,9 @@ function initialiseMissRozy() {
     setStatus(
         "Your classroom is ready."
     );
+
+    showSignedInMessage();
+    checkSignIn();
 
     console.log(
         "[Miss Rozy] Frontend ready. " +

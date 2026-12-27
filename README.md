@@ -39,11 +39,16 @@ The `Dockerfile` builds the frontend and serves it from FastAPI as one service.
    its allowed list, so add `https://<service-name>.onrender.com` to the key's
    allowed domains in D-ID Studio. Otherwise the avatar won't connect.
 
-Open the address, enter any username plus `APP_PASSWORD`, and start a lesson.
+Open the address and click **Start my lesson**. The browser asks for a password:
+enter any username plus `APP_PASSWORD`.
 
 Notes:
 
 - The free plan sleeps after 15 minutes without visitors; the next visit takes
   about a minute to wake up, and conversation memory resets.
-- `/api/health` is the only path that doesn't need the password (Render's health check).
+- The welcome page, its pictures and scripts are public, so link previews
+  (LinkedIn, WhatsApp) work. They hold no keys. The API (`/api/*`, except
+  `/api/health` and `/api/session`), `/docs` and `/login` need the password.
+- The link-preview tags in `frontend/index.html` use the Render address. Change
+  them if the address changes.
 - With `ENVIRONMENT=production`, the app refuses to start if `APP_PASSWORD` is empty.
