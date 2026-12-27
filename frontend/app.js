@@ -60,6 +60,24 @@ let didConnected = false;
 let lessonStarted = false;
 let recordingInProgress = false;
 
+// "video": D-ID live avatar. "voice": still picture + /api/tts voice,
+// used automatically when D-ID can't connect (e.g. no credits left).
+let avatarMode = "video";
+
+let voiceAudio = null;
+let voiceAudioUrl = null;
+
+// A fraction of a second of silence. Played on the Start click so
+// browsers (Safari especially) allow Miss Rozy's voice to play later.
+const SILENT_WAV =
+    "data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
+
+const WELCOME_MESSAGE =
+    "Hello! Welcome to your English classroom. " +
+    "I'm Miss Rozy. I'm so happy to practise English with you. " +
+    "Let's improve your confidence together. " +
+    "How are you feeling today?";
+
 let mediaRecorder = null;
 let audioChunks = [];
 let audioStream = null;
@@ -109,6 +127,12 @@ function recordingFilename(mimeType) {
     }
 
     return "learner-recording.webm";
+}
+
+// The learner can talk once the lesson has started and Miss Rozy
+// has a way to answer: live video, or voice mode.
+function canTalk() {
+    return lessonStarted && (avatarMode === "voice" || didConnected);
 }
 
 function describeError(error) {
@@ -402,6 +426,8 @@ async function createDidAgentManager() {
                             reason || ""
                         );
 
+                        if (avatarMode === "voice") return;
+
                         didConnected = state === "connected";
 
                         if (state === "connecting") {
@@ -434,6 +460,8 @@ async function createDidAgentManager() {
                             state
                         );
 
+                        if (avatarMode === "voice") return;
+
                         if (state === "START") {
                             setAvatarStatus(
                                 "Miss Rozy is speaking..."
@@ -455,9 +483,14 @@ async function createDidAgentManager() {
                             errorData
                         );
 
+                        // Errors while connecting are handled by startLesson
+                        // (it switches to voice mode). Keep raw D-ID messages
+                        // such as "not enough credits" off the learner's screen.
+                        if (!lessonStarted || avatarMode === "voice") return;
+
                         setStatus(
-                            error?.message ||
-                            "D-ID encountered an error."
+                            "Miss Rozy's video had a problem. " +
+                            "Your next reply will use her voice if it continues."
                         );
                     },
 
@@ -592,11 +625,169 @@ async function speakWithMissRozy(text) {
 
 
 /* ==========================================
+   VOICE-ONLY FALLBACK
+   Still picture + server text-to-speech (/api/tts),
+   used when the D-ID live video is unavailable.
+========================================== */
+
+function primeVoiceAudio() {
+    // Must run synchronously inside a click handler.
+    if (!voiceAudio) {
+        voiceAudio = new Audio();
+    }
+
+    voiceAudio.src = SILENT_WAV;
+    voiceAudio.play().catch(() => {});
+}
+
+
+function setVoiceSpeaking(speaking) {
+    $("avatarImage")?.classList.toggle("speaking", speaking);
+}
+
+
+function enterVoiceMode(reason) {
+    if (avatarMode === "voice") return;
+
+    avatarMode = "voice";
+    didConnected = false;
+
+    console.warn(
+        "[Miss Rozy] Live video unavailable, switching to voice mode:",
+        reason
+    );
+
+    const video = $("agent-video");
+    const image = $("avatarImage");
+
+    if (video) {
+        video.pause();
+        video.srcObject = null;
+        video.hidden = true;
+    }
+
+    if (image) {
+        image.hidden = false;
+    }
+
+    // Close any half-open D-ID session quietly.
+    const manager = agentManager;
+
+    agentManager = null;
+    agentManagerPromise = null;
+
+    if (manager) {
+        Promise.resolve()
+            .then(() => manager.disconnect())
+            .catch(() => {});
+    }
+}
+
+
+async function speakWithVoice(text) {
+    // Generating the voice takes a few seconds; show that she's on it.
+    setAvatarStatus("Miss Rozy is thinking...");
+
+    const response = await fetch(
+        `${API_BASE}/api/tts`,
+        {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                text: text.trim().slice(0, 4000)
+            })
+        }
+    );
+
+    if (!response.ok) {
+        throw new Error(
+            `Voice service error (${response.status}): ` +
+            await response.text()
+        );
+    }
+
+    const audioBlob = await response.blob();
+
+    if (!voiceAudio) {
+        voiceAudio = new Audio();
+    }
+
+    if (voiceAudioUrl) {
+        URL.revokeObjectURL(voiceAudioUrl);
+    }
+
+    voiceAudioUrl = URL.createObjectURL(audioBlob);
+    voiceAudio.src = voiceAudioUrl;
+
+    setVoiceSpeaking(true);
+    setAvatarStatus("Miss Rozy is speaking...");
+
+    // Never leave the buttons stuck if playback stalls.
+    const maxWaitMs = 15000 + text.length * 120;
+
+    try {
+        await new Promise((resolve, reject) => {
+            const timer = setTimeout(resolve, maxWaitMs);
+
+            voiceAudio.onended = () => {
+                clearTimeout(timer);
+                resolve();
+            };
+
+            voiceAudio.onerror = () => {
+                clearTimeout(timer);
+                reject(new Error("Could not play Miss Rozy's voice."));
+            };
+
+            voiceAudio.play().catch((error) => {
+                clearTimeout(timer);
+                reject(error);
+            });
+        });
+
+    } catch (error) {
+        if (error?.name === "NotAllowedError") {
+            throw new Error(
+                "Your browser blocked the sound. Miss Rozy's reply is " +
+                "written below. Click the page once, then keep talking."
+            );
+        }
+
+        throw error;
+
+    } finally {
+        voiceAudio.onended = null;
+        voiceAudio.onerror = null;
+        setVoiceSpeaking(false);
+    }
+}
+
+
+// Speak through the live avatar when possible; otherwise use voice mode.
+async function speak(text) {
+    if (avatarMode === "video") {
+        try {
+            await speakWithMissRozy(text);
+            return;
+
+        } catch (error) {
+            enterVoiceMode(describeError(error));
+        }
+    }
+
+    await speakWithVoice(text);
+}
+
+
+/* ==========================================
    START LESSON
 ========================================== */
 
 async function startLesson() {
     const startButton = $("startLesson");
+
+    // Unlock audio while we are still inside the click.
+    primeVoiceAudio();
 
     setButtonState("startLesson", true);
     setButtonState("recordButton", true);
@@ -605,13 +796,21 @@ async function startLesson() {
         saveSettings();
         getSettings();
 
-        setStatus("Connecting to Miss Rozy...");
+    } catch (error) {
+        setStatus(describeError(error));
+        setButtonState("startLesson", false);
+        return;
+    }
 
-        setAvatarStatus(
-            "Preparing your English teacher..."
-        );
+    setStatus("Connecting to Miss Rozy...");
 
-        const manager = await connectDidAgent();
+    setAvatarStatus(
+        "Preparing your English teacher..."
+    );
+
+    // 1. Try the live video avatar; fall back to voice mode.
+    try {
+        await connectDidAgent();
 
         if (!didConnected) {
             throw new Error(
@@ -619,54 +818,40 @@ async function startLesson() {
             );
         }
 
-        lessonStarted = true;
+    } catch (error) {
+        enterVoiceMode(describeError(error));
+    }
 
-        setButtonState("recordButton", false);
+    lessonStarted = true;
 
-        if (startButton) {
-            startButton.textContent = "Lesson started";
-        }
+    if (startButton) {
+        startButton.textContent = "Lesson started";
+    }
 
-        setAvatarStatus(
-            "Miss Rozy is ready for your lesson!"
-        );
+    if (avatarMode === "voice") {
+        setAvatarStatus("Miss Rozy is ready to talk with you!");
+        setStatus("Voice mode: Miss Rozy will speak her replies.");
+    } else {
+        setAvatarStatus("Miss Rozy is ready for your lesson!");
+        setStatus("Your English lesson has started.");
+    }
 
-        setStatus(
-            "Your English lesson has started."
-        );
+    // 2. Welcome message (played only after the learner clicks Start).
+    try {
+        await speak(WELCOME_MESSAGE);
 
-        // Welcome message is played only after the user clicks Start.
-        await manager.speak({
-            type: "text",
-            input:
-                "Hello! Welcome to your English classroom. " +
-                "I'm Miss Rozy. I'm so happy to practise English with you. " +
-                "Let's improve your confidence together. " +
-                "How are you feeling today?"
-        });
+        setAvatarStatus("Your turn! Speak when you're ready.");
 
     } catch (error) {
-        lessonStarted = false;
-
-        const details = describeError(error);
-
         console.error(
-            "[Miss Rozy] Could not start lesson:",
+            "[Miss Rozy] Welcome message failed:",
             error
         );
 
-        setStatus(details);
+        setStatus(describeError(error));
 
-        setAvatarStatus(
-            "Unable to connect. Please check the error and try again."
-        );
-
-        setButtonState("startLesson", false);
-        setButtonState("recordButton", true);
-
-        if (startButton) {
-            startButton.textContent = "Start my lesson";
-        }
+    } finally {
+        setButtonState("recordButton", !canTalk());
     }
 }
 
@@ -676,9 +861,9 @@ async function startLesson() {
 ========================================== */
 
 async function startRecording() {
-    if (!lessonStarted || !didConnected) {
+    if (!canTalk()) {
         setStatus(
-            "Please start your lesson and connect Miss Rozy first."
+            "Please start your lesson first."
         );
 
         return;
@@ -907,7 +1092,7 @@ async function sendAudioToBackend() {
             "Miss Rozy is preparing her response..."
         );
 
-        await speakWithMissRozy(teacherReply);
+        await speak(teacherReply);
 
         setAvatarStatus(
             "Your turn! Speak when you're ready."
@@ -942,7 +1127,7 @@ async function sendAudioToBackend() {
 
         setButtonState(
             "recordButton",
-            !(lessonStarted && didConnected)
+            !canTalk()
         );
 
         setButtonState("stopButton", true);
