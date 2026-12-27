@@ -299,19 +299,25 @@
                     </button>
 
                     <button id="recordButton" class="record-button" disabled>
-                        <span class="button-icon">🎙</span>
-                        Start speaking
+                        <span class="button-icon">⏸</span>
+                        Pause conversation
                     </button>
 
                     <button id="stopButton" class="stop-button" disabled>
-                        Stop recording
+                        <span class="button-icon">✓</span>
+                        I'm done speaking
                     </button>
 
                 </div>
 
+                <!-- Microphone level while Miss Rozy is listening -->
+                <div class="mic-meter" title="Microphone level" aria-hidden="true">
+                    <span id="micLevel"></span>
+                </div>
+
                 <div class="microphone-note">
                     <span>✧</span>
-                    Speak naturally. There is no need to be perfect.
+                    Just talk naturally. Miss Rozy listens on her own and replies when you pause.
                 </div>
 
                 <p id="appStatus" class="status-message" aria-live="polite"></p>

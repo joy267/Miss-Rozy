@@ -78,9 +78,10 @@ const WELCOME_MESSAGE =
     "Let's improve your confidence together. " +
     "How are you feeling today?";
 
-let mediaRecorder = null;
-let audioChunks = [];
-let audioStream = null;
+let audioStream = null;   // microphone, kept open for the whole lesson
+
+// Resolves when the D-ID avatar finishes speaking (video mode).
+let videoSpeechWaiter = null;
 
 const conversationId =
     window.crypto?.randomUUID?.() ||
@@ -129,10 +130,10 @@ function recordingFilename(mimeType) {
     return "learner-recording.webm";
 }
 
-// The learner can talk once the lesson has started and Miss Rozy
-// has a way to answer: live video, or voice mode.
+// Once the lesson has started the learner can always talk:
+// if the live video drops, speak() falls back to voice mode.
 function canTalk() {
-    return lessonStarted && (avatarMode === "voice" || didConnected);
+    return lessonStarted;
 }
 
 function describeError(error) {
@@ -472,6 +473,8 @@ async function createDidAgentManager() {
                             setAvatarStatus(
                                 "Your turn! Speak when ready."
                             );
+
+                            videoSpeechWaiter?.();
                         }
                     },
 
@@ -763,11 +766,37 @@ async function speakWithVoice(text) {
 }
 
 
+// Resolves when the avatar's video reports STOP, or after a timeout
+// based on the text length, so the conversation never gets stuck.
+function waitForAvatarToFinish(text) {
+    return new Promise((resolve) => {
+        const done = () => {
+            clearTimeout(timer);
+
+            if (videoSpeechWaiter === done) {
+                videoSpeechWaiter = null;
+            }
+
+            resolve();
+        };
+
+        const timer = setTimeout(done, 8000 + text.length * 90);
+
+        videoSpeechWaiter = done;
+    });
+}
+
+
 // Speak through the live avatar when possible; otherwise use voice mode.
+// Resolves only after Miss Rozy has finished talking, so the
+// microphone doesn't pick up her voice.
 async function speak(text) {
     if (avatarMode === "video") {
         try {
+            const finished = waitForAvatarToFinish(text);
+
             await speakWithMissRozy(text);
+            await finished;
             return;
 
         } catch (error) {
@@ -786,8 +815,13 @@ async function speak(text) {
 async function startLesson() {
     const startButton = $("startLesson");
 
-    // Unlock audio while we are still inside the click.
+    // Unlock audio and ask for the microphone while we are still
+    // inside the click (browsers require a gesture for both).
     primeVoiceAudio();
+    prepareAudioContext();
+    requestMicrophone().catch(() => {
+        // Reported by startConversation() after the welcome.
+    });
 
     setButtonState("startLesson", true);
     setButtonState("recordButton", true);
@@ -849,202 +883,380 @@ async function startLesson() {
         );
 
         setStatus(describeError(error));
-
-    } finally {
-        setButtonState("recordButton", !canTalk());
     }
+
+    // 3. Hands-free from here: listen, reply, listen again.
+    await startConversation();
 }
 
 
 /* ==========================================
-   MICROPHONE RECORDING
+   HANDS-FREE CONVERSATION
+   Listen -> notice when the learner pauses -> send -> Miss Rozy
+   replies -> listen again. Turn-based: the microphone is not used
+   while Miss Rozy speaks, so her voice from the speakers is never
+   sent as the learner's.
 ========================================== */
 
-async function startRecording() {
-    if (!canTalk()) {
-        setStatus(
-            "Please start your lesson first."
-        );
+const VAD = {
+    checkEveryMs: 50,
+    minThreshold: 0.012,    // quietest level (RMS) that can count as speech
+    noiseMultiplier: 2.5,   // speech must be this much louder than the room
+    startSpeechMs: 200,     // this much voice before a turn counts as started
+    minSpeechMs: 450,       // shorter sounds (coughs, clicks) are ignored
+    endSilenceMs: 1300,     // a pause this long ends the learner's turn
+    maxTurnMs: 45000,       // send anyway after this long
+    idleRestartMs: 20000    // restart the idle recording to keep it small
+};
 
-        return;
+let conversationActive = false;
+let turnState = "idle";     // idle | listening | processing | speaking
+let currentTurn = null;
+let vadTimer = null;
+
+let audioContext = null;
+let analyser = null;
+let levelBuffer = null;
+let micPromise = null;
+let noiseFloor = 0.004;     // learned background level of the room
+
+
+// Must run synchronously inside a click (browsers require a gesture).
+function prepareAudioContext() {
+    const AudioContextClass =
+        window.AudioContext || window.webkitAudioContext;
+
+    if (!AudioContextClass) return;
+
+    if (!audioContext) {
+        audioContext = new AudioContextClass();
     }
 
-    if (recordingInProgress) return;
-
-    try {
-        if (!navigator.mediaDevices?.getUserMedia) {
-            throw new Error(
-                "Microphone access requires HTTPS or localhost."
-            );
-        }
-
-        audioStream =
-            await navigator.mediaDevices.getUserMedia({
-                audio: true
-            });
-
-        audioChunks = [];
-
-        const supportedTypes = [
-            "audio/webm;codecs=opus",
-            "audio/webm",
-            "audio/mp4"
-        ];
-
-        const mimeType = supportedTypes.find(
-            type => MediaRecorder.isTypeSupported(type)
-        );
-
-        const options = mimeType ? { mimeType } : {};
-
-        mediaRecorder = new MediaRecorder(
-            audioStream,
-            options
-        );
-
-        mediaRecorder.ondataavailable = (event) => {
-            if (event.data?.size > 0) {
-                audioChunks.push(event.data);
-            }
-        };
-
-        mediaRecorder.onerror = (event) => {
-            console.error(
-                "[Microphone] Recording error:",
-                event.error
-            );
-
-            setStatus(
-                "Microphone recording failed. Please try again."
-            );
-        };
-
-        mediaRecorder.onstop = sendAudioToBackend;
-
-        mediaRecorder.start();
-
-        recordingInProgress = true;
-
-        setButtonState("recordButton", true);
-        setButtonState("stopButton", false);
-
-        setAvatarStatus(
-            "I'm listening. Please speak..."
-        );
-
-        setStatus(
-            "Listening... Speak naturally."
-        );
-
-    } catch (error) {
-        if (audioStream) {
-            audioStream.getTracks().forEach(
-                track => track.stop()
-            );
-
-            audioStream = null;
-        }
-
-        recordingInProgress = false;
-
-        console.error(
-            "[Microphone] Access error:",
-            error
-        );
-
-        setStatus(
-            error.message ||
-            "Microphone access failed. Allow microphone permission."
-        );
-
-        setButtonState("recordButton", false);
-        setButtonState("stopButton", true);
+    if (audioContext.state === "suspended") {
+        void audioContext.resume();
     }
 }
 
 
-function stopRecording() {
+function requestMicrophone() {
+    if (micPromise) return micPromise;
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+        return Promise.reject(
+            new Error("Microphone access requires HTTPS or localhost.")
+        );
+    }
+
+    micPromise = navigator.mediaDevices
+        .getUserMedia({
+            audio: {
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true
+            }
+        })
+        .then((stream) => {
+            audioStream = stream;
+            return stream;
+        })
+        .catch((error) => {
+            micPromise = null;
+            throw error;
+        });
+
+    return micPromise;
+}
+
+
+function ensureAnalyser() {
+    if (analyser || !audioContext || !audioStream) return;
+
+    const source = audioContext.createMediaStreamSource(audioStream);
+
+    analyser = audioContext.createAnalyser();
+    analyser.fftSize = 1024;
+    levelBuffer = new Float32Array(analyser.fftSize);
+
+    source.connect(analyser);
+}
+
+
+function readMicLevel() {
+    analyser.getFloatTimeDomainData(levelBuffer);
+
+    let sum = 0;
+
+    for (const sample of levelBuffer) {
+        sum += sample * sample;
+    }
+
+    return Math.sqrt(sum / levelBuffer.length);
+}
+
+
+function showMicLevel(level) {
+    const bar = $("micLevel");
+
+    if (bar) {
+        bar.style.width =
+            `${Math.min(100, Math.round(Math.sqrt(level) * 250))}%`;
+    }
+}
+
+
+function microphoneErrorMessage(error) {
+    if (error?.name === "NotAllowedError") {
+        return "Microphone access is blocked. Click the icon next to the " +
+            "web address, allow the microphone, then click Resume conversation.";
+    }
+
+    if (error?.name === "NotFoundError") {
+        return "No microphone was found. Connect one, then click " +
+            "Resume conversation.";
+    }
+
+    return describeError(error);
+}
+
+
+function pickRecordingMimeType() {
+    const supportedTypes = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4"
+    ];
+
+    return supportedTypes.find(
+        type => MediaRecorder.isTypeSupported(type)
+    );
+}
+
+
+function updateConversationButtons() {
+    const button = $("recordButton");
+
+    if (button) {
+        button.innerHTML = conversationActive
+            ? '<span class="button-icon">⏸</span> Pause conversation'
+            : '<span class="button-icon">🎙</span> Resume conversation';
+
+        button.disabled = !canTalk();
+    }
+
+    setButtonState("stopButton", turnState !== "listening");
+}
+
+
+function showPausedState() {
+    showMicLevel(0);
+    setAvatarStatus("Conversation paused.");
+    setStatus("Click Resume conversation when you're ready to talk again.");
+    updateConversationButtons();
+}
+
+
+function startListening() {
     if (
-        !mediaRecorder ||
-        mediaRecorder.state !== "recording"
+        !conversationActive ||
+        turnState !== "idle" ||
+        !audioStream
     ) {
         return;
     }
 
-    setButtonState("recordButton", true);
-    setButtonState("stopButton", true);
+    ensureAnalyser();
 
-    setStatus(
-        "Processing your speech..."
+    const mimeType = pickRecordingMimeType();
+
+    const recorder = new MediaRecorder(
+        audioStream,
+        mimeType ? { mimeType } : {}
     );
 
-    mediaRecorder.stop();
+    const turn = {
+        recorder,
+        chunks: [],
+        startedAt: performance.now(),
+        speechMs: 0,
+        silenceMs: 0,
+        speaking: false,
+        reason: null
+    };
 
-    if (audioStream) {
-        audioStream.getTracks().forEach(
-            track => track.stop()
-        );
+    recorder.ondataavailable = (event) => {
+        if (event.data?.size > 0) {
+            turn.chunks.push(event.data);
+        }
+    };
 
-        audioStream = null;
+    recorder.onerror = (event) => {
+        console.error("[Microphone] Recording error:", event.error);
+    };
+
+    recorder.onstop = () => {
+        void finishTurn(turn);
+    };
+
+    currentTurn = turn;
+    turnState = "listening";
+
+    recorder.start(250);
+
+    setAvatarStatus("🎙 Listening... speak whenever you're ready.");
+    setStatus("Miss Rozy is listening.");
+    updateConversationButtons();
+
+    clearInterval(vadTimer);
+
+    vadTimer = setInterval(
+        () => checkVoiceActivity(turn),
+        VAD.checkEveryMs
+    );
+}
+
+
+function checkVoiceActivity(turn) {
+    if (currentTurn !== turn || turn.recorder.state !== "recording") {
+        return;
+    }
+
+    // Without level data, only "I'm done speaking" ends a turn.
+    if (!analyser) return;
+
+    const step = VAD.checkEveryMs;
+    const elapsed = performance.now() - turn.startedAt;
+    const level = readMicLevel();
+
+    showMicLevel(level);
+
+    const threshold = Math.max(
+        VAD.minThreshold,
+        noiseFloor * VAD.noiseMultiplier
+    );
+
+    if (level > threshold) {
+        turn.speechMs += step;
+        turn.silenceMs = 0;
+
+        // A constant loud noise slowly raises the floor instead of
+        // being treated as endless speech.
+        if (!turn.speaking) {
+            noiseFloor = noiseFloor * 0.995 + level * 0.005;
+        }
+
+        if (!turn.speaking && turn.speechMs >= VAD.startSpeechMs) {
+            turn.speaking = true;
+            setAvatarStatus("🎙 I'm listening...");
+        }
+
+    } else {
+        turn.silenceMs += step;
+        noiseFloor = noiseFloor * 0.9 + level * 0.1;
+
+        if (!turn.speaking) {
+            turn.speechMs = Math.max(0, turn.speechMs - step);
+        }
+    }
+
+    if (turn.speaking && turn.silenceMs >= VAD.endSilenceMs) {
+        endTurn(turn, "pause");
+    } else if (turn.speaking && elapsed >= VAD.maxTurnMs) {
+        endTurn(turn, "max-length");
+    } else if (!turn.speaking && elapsed >= VAD.idleRestartMs) {
+        endTurn(turn, "idle");
     }
 }
 
 
+function endTurn(turn, reason) {
+    if (currentTurn !== turn || turn.reason) return;
+
+    turn.reason = reason;
+
+    clearInterval(vadTimer);
+    vadTimer = null;
+
+    showMicLevel(0);
+    setButtonState("stopButton", true);
+
+    if (turn.recorder.state === "recording") {
+        turn.recorder.stop(); // continues in finishTurn via onstop
+    } else {
+        void finishTurn(turn);
+    }
+}
+
+
+async function finishTurn(turn) {
+    if (currentTurn !== turn) return;
+
+    currentTurn = null;
+
+    const manual = turn.reason === "manual";
+    const tooShort = turn.speechMs < VAD.minSpeechMs;
+
+    // Nothing worth sending: silence, a cough, or the learner paused.
+    if (
+        turn.reason === "idle" ||
+        turn.reason === "cancel" ||
+        (!manual && tooShort)
+    ) {
+        turnState = "idle";
+        resumeListeningSoon(0);
+        return;
+    }
+
+    const mimeType =
+        turn.recorder.mimeType ||
+        turn.chunks[0]?.type ||
+        "audio/webm";
+
+    const audioBlob = new Blob(turn.chunks, { type: mimeType });
+
+    if (!audioBlob.size) {
+        turnState = "idle";
+        resumeListeningSoon(0);
+        return;
+    }
+
+    await handleLearnerTurn(audioBlob, mimeType);
+}
+
+
+function resumeListeningSoon(delayMs) {
+    setTimeout(() => {
+        if (conversationActive && turnState === "idle") {
+            startListening();
+        } else if (!conversationActive && turnState === "idle") {
+            showPausedState();
+        }
+    }, delayMs);
+}
+
+
 /* ==========================================
-   SEND AUDIO TO FASTAPI / LANGGRAPH
+   SEND THE LEARNER'S TURN TO FASTAPI / LANGGRAPH
 ========================================== */
 
-async function sendAudioToBackend() {
+async function handleLearnerTurn(audioBlob, mimeType) {
+    turnState = "processing";
+    updateConversationButtons();
+
+    setAvatarStatus("Miss Rozy is thinking...");
+    setStatus("Sending your speech to Miss Rozy...");
+
+    let resumeDelayMs = 400;
+
     try {
-        const audioType =
-            mediaRecorder?.mimeType ||
-            audioChunks[0]?.type ||
-            "audio/webm";
-
-        const audioBlob = new Blob(
-            audioChunks,
-            { type: audioType }
-        );
-
-        if (!audioBlob.size) {
-            throw new Error(
-                "No audio was recorded. Please try again."
-            );
-        }
-
         const settings = getSettings();
 
         const formData = new FormData();
 
-        formData.append(
-            "user_id",
-            "miss-rozy-user"
-        );
-
-        formData.append(
-            "conversation_id",
-            conversationId
-        );
-
-        formData.append(
-            "practice_mode",
-            settings.practice_mode
-        );
-
-        formData.append(
-            "learner_profile",
-            JSON.stringify(settings)
-        );
-
-        formData.append(
-            "audio",
-            audioBlob,
-            recordingFilename(audioType)
-        );
-
-        setStatus(
-            "Sending your speech to Miss Rozy..."
-        );
+        formData.append("user_id", "miss-rozy-user");
+        formData.append("conversation_id", conversationId);
+        formData.append("practice_mode", settings.practice_mode);
+        formData.append("learner_profile", JSON.stringify(settings));
+        formData.append("audio", audioBlob, recordingFilename(mimeType));
 
         const response = await fetch(
             `${API_BASE}/api/voice`,
@@ -1055,10 +1267,21 @@ async function sendAudioToBackend() {
         );
 
         if (!response.ok) {
-            const errorText = await response.text();
+            let detail = "";
+
+            try {
+                detail = (await response.json()).detail || "";
+            } catch {
+                detail = response.statusText;
+            }
+
+            if (response.status === 400 && /no speech/i.test(detail)) {
+                setStatus("I didn't catch that. Please say it again.");
+                return;
+            }
 
             throw new Error(
-                `Backend error (${response.status}): ${errorText}`
+                `Backend error (${response.status}): ${detail}`
             );
         }
 
@@ -1068,10 +1291,7 @@ async function sendAudioToBackend() {
             data.transcript ||
             "Speech transcription unavailable.";
 
-        const teacherReply =
-            data.reply ||
-            data.agent ||
-            "";
+        const teacherReply = data.reply || "";
 
         if ($("userMessage")) {
             $("userMessage").textContent = transcript;
@@ -1088,49 +1308,104 @@ async function sendAudioToBackend() {
             );
         }
 
+        turnState = "speaking";
+
         setStatus(
-            "Miss Rozy is preparing her response..."
+            avatarMode === "voice"
+                ? "Voice mode: Miss Rozy is replying."
+                : "Miss Rozy is replying."
         );
 
         await speak(teacherReply);
 
-        setAvatarStatus(
-            "Your turn! Speak when you're ready."
-        );
-
         setStatus(
-            "Your turn! Start speaking when ready."
+            conversationActive
+                ? "Your turn! Just start talking."
+                : "Conversation paused. Click Resume conversation to continue."
         );
 
     } catch (error) {
-        console.error(
-            "[Voice conversation] Error:",
-            error
-        );
+        console.error("[Conversation] Error:", error);
 
-        setStatus(
-            describeError(error)
-        );
+        setStatus(describeError(error));
+        resumeDelayMs = 2000;
 
     } finally {
-        recordingInProgress = false;
+        turnState = "idle";
+        updateConversationButtons();
+        resumeListeningSoon(resumeDelayMs);
+    }
+}
 
-        if (audioStream) {
-            audioStream.getTracks().forEach(
-                track => track.stop()
-            );
 
-            audioStream = null;
-        }
+/* ==========================================
+   CONVERSATION CONTROLS
+========================================== */
 
-        audioChunks = [];
+async function startConversation() {
+    conversationActive = true;
+    updateConversationButtons();
 
-        setButtonState(
-            "recordButton",
-            !canTalk()
-        );
+    try {
+        await requestMicrophone();
 
-        setButtonState("stopButton", true);
+    } catch (error) {
+        console.error("[Microphone] Access error:", error);
+
+        conversationActive = false;
+        updateConversationButtons();
+
+        setAvatarStatus("Miss Rozy can't hear you yet.");
+        setStatus(microphoneErrorMessage(error));
+        return;
+    }
+
+    ensureAnalyser();
+    startListening();
+}
+
+
+function pauseConversation() {
+    conversationActive = false;
+    updateConversationButtons();
+
+    if (currentTurn) {
+        endTurn(currentTurn, "cancel"); // discards; then shows paused
+    } else if (turnState === "idle") {
+        showPausedState();
+    } else {
+        setStatus("The conversation will pause after Miss Rozy's reply.");
+    }
+}
+
+
+function resumeConversation() {
+    prepareAudioContext(); // inside the click
+
+    if (turnState !== "idle") {
+        conversationActive = true;
+        updateConversationButtons();
+        setStatus("Miss Rozy will listen again after she finishes.");
+        return;
+    }
+
+    void startConversation();
+}
+
+
+function toggleConversation() {
+    if (conversationActive) {
+        pauseConversation();
+    } else {
+        resumeConversation();
+    }
+}
+
+
+// "I'm done speaking": send now without waiting for the pause.
+function finishSpeakingNow() {
+    if (currentTurn) {
+        endTurn(currentTurn, "manual");
     }
 }
 
@@ -1148,6 +1423,10 @@ window.addEventListener("beforeunload", () => {
 
     if (agentManager) {
         void agentManager.disconnect();
+    }
+
+    if (audioContext) {
+        void audioContext.close();
     }
 });
 
@@ -1172,12 +1451,12 @@ function initialiseMissRozy() {
 
     $("recordButton")?.addEventListener(
         "click",
-        startRecording
+        toggleConversation
     );
 
     $("stopButton")?.addEventListener(
         "click",
-        stopRecording
+        finishSpeakingNow
     );
 
     setButtonState("recordButton", true);
